@@ -211,6 +211,30 @@ class PackLogicTest {
         assertTrue(u.trips[0].skipped.isEmpty()); assertEquals(socks, u.item("Socks"))
     }
 
+    @Test fun addingTypeToExistingTripSelectsItsPacks() {
+        val ski = Pack("ski", "Ski", listOf("Ski"), listOf(PackItem("g", "Goggles", "Gear")))
+        val s = trip().let { it.copy(packs = it.packs + ski) }
+        val t = s.trips[0]
+        assertFalse(PackLogic.startsSelected(ski, t, listOf("Beach")))
+        assertTrue(PackLogic.startsSelected(ski, t, listOf("Beach", "ski")))
+        assertTrue(PackLogic.startsSelected(beach, t, emptyList())) // in use, so removing the type keeps it
+        assertTrue(PackLogic.startsSelected(ski, null, listOf("Ski")))
+        // A matching pack that was left off a trip stays off when the trip is edited for another reason.
+        val without = trip(listOf("base")).trips[0]
+        assertFalse(PackLogic.startsSelected(beach, without, listOf("Beach", "Ski")))
+
+        val tags = listOf("Beach", "Ski")
+        val chosen = s.packs.filter { PackLogic.startsSelected(it, t, tags) }.map { it.id }
+        val r = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", tags, chosen)
+        assertEquals(1, r.item("Goggles").quantity)
+        assertEquals(t.items, r.trips[0].items.dropLast(1))
+    }
+
+    @Test fun typesWithNoItemsAreReported() {
+        val s = start.copy(packs = start.packs + Pack("e", "Empty", listOf("Ski")))
+        assertEquals(listOf("Ski", "New"), PackLogic.tagsWithoutItems(s, listOf("beach", "Ski", "New")))
+    }
+
     @Test fun washerChoices() {
         val added = PackLogic.putMultiplier(start, half)
         assertEquals(4, added.multipliers.size)

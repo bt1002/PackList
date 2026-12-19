@@ -28,6 +28,21 @@ object PackLogic {
         pack.everyTrip || pack.tags.any { t -> tripTags.any { sameName(it, t) } }
 
     /**
+     * Is this pack ticked before the user touches it? On a new trip ([trip] null) that's every
+     * suggested pack. On an existing trip it's the packs in use, plus matches for types just added.
+     */
+    fun startsSelected(pack: Pack, trip: Trip?, tripTags: List<String>): Boolean {
+        if (trip == null) return isSuggested(pack, tripTags)
+        val newTags = tripTags.filter { tag -> trip.tags.none { sameName(it, tag) } }
+        return pack.id in trip.packIds || pack.tags.any { t -> newTags.any { sameName(it, t) } }
+    }
+
+    /** Trip types that bring no items, because no pack with anything in it is tagged with them. */
+    fun tagsWithoutItems(state: AppState, tripTags: List<String>): List<String> = tripTags.filter { tag ->
+        state.packs.none { p -> p.items.isNotEmpty() && p.tags.any { sameName(it, tag) } }
+    }
+
+    /**
      * How many to pack of a per-day item, rounded up. The washer multiplier only touches clothes:
      * a washing machine doesn't mean fewer daily pills or contact lenses.
      */

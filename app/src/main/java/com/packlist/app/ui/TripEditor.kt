@@ -65,7 +65,7 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
 
     fun isUsed(p: Pack) = trip != null && p.id in trip.packIds
     fun isOn(p: Pack) = p.id in ticked ||
-        (p.id !in unticked && if (trip == null) PackLogic.isSuggested(p, tags) else isUsed(p))
+        (p.id !in unticked && PackLogic.startsSelected(p, trip, tags))
 
     Scaffold(
         topBar = {
@@ -106,6 +106,12 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
             TagPicker(
                 state.tags, tags, onChange = { tags = ArrayList(it) },
                 onNewTag = { tag -> store.update { PackLogic.addTag(it, tag) } },
+            )
+
+            val empty = PackLogic.tagsWithoutItems(state, tags)
+            if (empty.isNotEmpty()) Text(
+                "No items come with ${empty.joinToString()} yet. On the Packs tab, make a pack, choose that trip type and add items.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
             )
 
             SectionTitle("Washing machine")
