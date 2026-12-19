@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,6 +74,8 @@ fun SettingsTab(
     val context = LocalContext.current
     var addingWasher by rememberSaveable { mutableStateOf(false) }
     var editingWasher by rememberSaveable { mutableStateOf<String?>(null) }
+    // Look again whenever Settings opens, so a new version shows up without restarting the app.
+    LaunchedEffect(Unit) { updates.check(quiet = false) }
     var addingTag by rememberSaveable { mutableStateOf(false) }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -103,6 +106,11 @@ fun SettingsTab(
     }
 
     Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        SectionTitle("App updates")
+        Text("Installed version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+        UpdateControls(updates)
+
+        HorizontalDivider(Modifier.padding(top = 20.dp))
         SectionTitle("Trip types")
         state.tags.forEach { tag ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,11 +151,6 @@ fun SettingsTab(
                 Text("Restore")
             }
         }
-
-        HorizontalDivider(Modifier.padding(top = 20.dp))
-        SectionTitle("App updates")
-        Text("Installed version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
-        UpdateControls(updates)
         Spacer(Modifier.height(32.dp))
     }
 
