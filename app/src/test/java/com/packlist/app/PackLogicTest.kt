@@ -235,6 +235,19 @@ class PackLogicTest {
         assertEquals(listOf("Ski", "New"), PackLogic.tagsWithoutItems(s, listOf("beach", "Ski", "New")))
     }
 
+    @Test fun filtersByCategoryAndPacks() {
+        val s = PackLogic.putTripItem(trip(), "t", ItemDraft("Book", "Other", 1, false)); val t = s.trips[0]
+        fun names(c: String?, vararg p: String) = PackLogic.filterItems(s, t, c, p.toList()).map { it.name.trim().lowercase() }.toSet()
+        assertEquals(t.items, PackLogic.filterItems(s, t, null, emptyList()))
+        assertEquals(setOf("socks", "swimsuit"), names("Clothes"))
+        assertEquals(setOf("socks", "charger"), names(null, "base"))
+        assertEquals(setOf("swimsuit", "charger"), names(null, "beach")) // in both packs, so it shows under both
+        assertEquals(setOf("socks", "swimsuit", "charger"), names(null, "base", "beach"))
+        assertEquals(setOf("book"), names(null, PackLogic.NO_PACK))
+        assertEquals(setOf("socks"), names("Clothes", "base"))
+        assertEquals(emptySet<String>(), names("Other", "base"))
+    }
+
     @Test fun washerChoices() {
         val added = PackLogic.putMultiplier(start, half)
         assertEquals(4, added.multipliers.size)

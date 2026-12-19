@@ -84,6 +84,22 @@ object PackLogic {
         item.copy(quantity = quantity, packed = item.packed && quantity <= item.quantity)
     }
 
+    /** Stands in for a pack id when filtering for items that none of the trip's packs have. */
+    const val NO_PACK = ""
+
+    /** The trip's items in [category] (null for all) from any of [packIds] (empty for all). */
+    fun filterItems(state: AppState, trip: Trip, category: String?, packIds: Collection<String>): List<TripItem> {
+        val inCategory = trip.items.filter { category == null || it.category == category }
+        if (packIds.isEmpty()) return inCategory
+        val packs = state.packs.filter { it.id in trip.packIds }
+        val chosen = packs.filter { it.id in packIds }.flatMap { it.items }.map { key(it.name) }.toSet()
+        val inAnyPack = packs.flatMap { it.items }.map { key(it.name) }.toSet()
+        return inCategory.filter {
+            val k = key(it.name)
+            k in chosen || (NO_PACK in packIds && k !in inAnyPack)
+        }
+    }
+
     /** What leaves the list if [removed] comes off the trip: its items, unless a pack in [remaining] has them too. */
     fun itemsOnlyFrom(items: List<TripItem>, removed: List<Pack>, remaining: List<Pack>): List<TripItem> {
         val keep = remaining.flatMap { it.items }.map { key(it.name) }.toSet()

@@ -1,7 +1,9 @@
 package com.packlist.app.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,11 +11,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
@@ -24,9 +29,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -35,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,8 +50,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.packlist.app.data.AppState
 import com.packlist.app.data.ItemDraft
@@ -128,16 +143,44 @@ fun TripScreen(
     state: AppState, trip: Trip, store: Store, snackbar: SnackbarHostState, scope: CoroutineScope,
     onBack: () -> Unit, onEdit: () -> Unit, onOpenPack: (String) -> Unit,
 ) {
-    var onlyUnpacked by rememberSaveable { mutableStateOf(false) }
+    var status by rememberSaveable { mutableStateOf("all") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var packFilter by rememberSaveable { mutableStateOf(ArrayList<String>()) }
     var menu by remember { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var savingAsPack by rememberSaveable { mutableStateOf(false) }
 
+    // Choices that no longer exist on this trip are ignored, so a stale filter can't hide everything.
+    val categories = byCategory(trip.items) { it.category }.map { it.first }
+    val activeCategory = category?.takeIf { it in categories }
+    val packOptions = state.packs.filter { it.id in trip.packIds }.map { it.id to it.name } +
+        (PackLogic.NO_PACK to "Not in a pack")
+    val activePacks = packFilter.filter { id -> packOptions.any { it.first == id } }
+    val scoped = PackLogic.filterItems(state, trip, activeCategory, activePacks)
+    val shown = when (status) {
+        "todo" -> scoped.filterNot { it.packed }
+        "packed" -> scoped.filter { it.packed }
+        else -> scoped
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(trip.name, maxLines = 1) },
+                title = {
+                    Column {
+                        Text(trip.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            listOfNotNull(
+                                "${trip.packedCount} of ${trip.items.size} packed",
+                                dateRange(trip.startDate, trip.endDate), trip.tags.joinToString().ifEmpty { null },
+                                trip.washer?.let { "${it.name} ${it.label}" },
+                            ).joinToString(" · "),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "Edit trip") }
@@ -188,24 +231,19 @@ fun TripScreen(
             )
         },
     ) { padding ->
-        val shown = if (onlyUnpacked) trip.items.filterNot { it.packed } else trip.items
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 96.dp)) {
-            item(key = "header") {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    val details = listOfNotNull(
-                        dateRange(trip.startDate, trip.endDate), trip.tags.joinToString().ifEmpty { null },
-                        trip.washer?.let { "${it.name} ${it.label}" },
-                    )
-                    if (details.isNotEmpty()) Text(details.joinToString(" · "))
-                    Spacer(Modifier.height(12.dp))
-                    PackedProgress(trip)
-                    Spacer(Modifier.height(4.dp))
-                    FilterChip(
-                        selected = onlyUnpacked, onClick = { onlyUnpacked = !onlyUnpacked },
-                        label = { Text("Left to pack") },
-                    )
-                }
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            LinearProgressIndicator(
+                progress = { if (trip.items.isEmpty()) 0f else trip.packedCount.toFloat() / trip.items.size },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (trip.items.isNotEmpty()) {
+                TripFilters(
+                    status, { status = it }, scoped, categories, activeCategory, { category = it },
+                    packOptions, activePacks, { packFilter = ArrayList(it) },
+                )
+                HorizontalDivider()
             }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 88.dp)) {
             val missing = PackLogic.missingItems(state, trip)
             if (missing.isNotEmpty()) item(key = "missing") {
                 Card(
@@ -228,12 +266,26 @@ fun TripScreen(
             }
             if (shown.isEmpty()) item(key = "empty") {
                 Text(
-                    if (trip.items.isEmpty()) "Tap Add item, or use the menu to add a pack." else "Everything is packed.",
+                    when {
+                        trip.items.isEmpty() -> "Tap Add item, or use the menu to choose packs."
+                        status == "todo" && scoped.isNotEmpty() -> "Everything here is packed."
+                        else -> "Nothing matches these filters."
+                    },
                     Modifier.padding(16.dp),
                 )
             }
             byCategory(shown) { it.category }.forEach { (category, items) ->
-                item(key = "cat:$category") { SectionTitle(category, Modifier.padding(horizontal = 16.dp)) }
+                item(key = "cat:$category") {
+                    val all = scoped.filter { it.category == category }
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(category, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("${all.count { it.packed }}/${all.size}", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 items(items, key = { it.id }) { item ->
                     TripItemRow(
                         item,
@@ -242,6 +294,13 @@ fun TripScreen(
                     )
                 }
             }
+            if (shown.isNotEmpty()) item(key = "hint") {
+                Text(
+                    "Press and hold an item to edit it.", Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            }
         }
     }
 
@@ -249,6 +308,10 @@ fun TripScreen(
     val savePacks = state.packs.sortedByDescending { it.id in trip.packIds }
     if (adding) ItemDialog(null, savePacks, onDismiss = { adding = false }) { draft, packId ->
         store.update { PackLogic.putTripItem(it, trip.id, draft, alsoPackId = packId) }
+        // Don't let a filter hide what was just added.
+        category = null
+        packFilter = ArrayList()
+        if (status == "packed") status = "all"
     }
     trip.items.firstOrNull { it.id == editing }?.let { item ->
         ItemDialog(
@@ -271,21 +334,82 @@ fun TripScreen(
     }
 }
 
+/** Both filter rows scroll sideways, so they stay one line each however many categories there are. */
+@Composable
+private fun TripFilters(
+    status: String, onStatus: (String) -> Unit, scoped: List<TripItem>,
+    categories: List<String>, category: String?, onCategory: (String?) -> Unit,
+    packs: List<Pair<String, String>>, chosenPacks: List<String>, onPacks: (List<String>) -> Unit,
+) {
+    var packMenu by remember { mutableStateOf(false) }
+    val packed = scoped.count { it.packed }
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
+        Column(Modifier.padding(vertical = 2.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    Triple("all", "All", scoped.size),
+                    Triple("todo", "To pack", scoped.size - packed),
+                    Triple("packed", "Packed", packed),
+                ).forEach { (key, label, count) ->
+                    FilterChip(selected = status == key, onClick = { onStatus(key) }, label = { Text("$label $count") })
+                }
+                Box {
+                    FilterChip(
+                        selected = chosenPacks.isNotEmpty(), onClick = { packMenu = true },
+                        label = { Text(if (chosenPacks.isEmpty()) "Packs" else "Packs ${chosenPacks.size}") },
+                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
+                    )
+                    DropdownMenu(expanded = packMenu, onDismissRequest = { packMenu = false }) {
+                        packs.forEach { (id, name) ->
+                            val on = id in chosenPacks
+                            DropdownMenuItem(
+                                text = { Text(name) },
+                                leadingIcon = { Checkbox(checked = on, onCheckedChange = null) },
+                                onClick = { onPacks(if (on) chosenPacks - id else chosenPacks + id) },
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("Show all packs") }, onClick = { onPacks(emptyList()); packMenu = false })
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = category == null, onClick = { onCategory(null) }, label = { Text("Everything") })
+                categories.forEach { c ->
+                    FilterChip(
+                        selected = category == c, label = { Text(c) },
+                        onClick = { onCategory(if (category == c) null else c) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Tap to check off, press and hold to edit. */
 @Composable
 private fun TripItemRow(item: TripItem, onToggle: () -> Unit, onEdit: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 4.dp, end = 4.dp),
+        Modifier.fillMaxWidth()
+            .combinedClickable(
+                role = Role.Checkbox,
+                onLongClickLabel = "Edit ${item.name}",
+                onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onEdit() },
+                onClick = onToggle,
+            )
+            .semantics { toggleableState = if (item.packed) ToggleableState.On else ToggleableState.Off }
+            .heightIn(min = 36.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = item.packed, onCheckedChange = { onToggle() })
+        Checkbox(checked = item.packed, onCheckedChange = null)
         Text(
-            item.name, Modifier.weight(1f),
+            item.name, Modifier.weight(1f).padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
             color = if (item.packed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             textDecoration = if (item.packed) TextDecoration.LineThrough else null,
         )
         if (item.quantity > 1) Text("×${item.quantity}", fontWeight = FontWeight.SemiBold)
-        IconButton(onClick = onEdit) {
-            Icon(Icons.Filled.Edit, "Edit ${item.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
