@@ -1,0 +1,126 @@
+package com.packlist.app
+
+import com.packlist.app.data.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+
+class PackLogicTest {
+    private val base = Pack("base", "Essentials", everyTrip = true, items = listOf(
+        PackItem("1", "Socks", "Clothes", 1, perDay = true), PackItem("2", "Charger", "Tech")))
+    private val beach = Pack("beach", "Beach", listOf("Beach"), listOf(
+        PackItem("3", "Swimsuit", "Clothes", 2), PackItem("4", " charger ", "Tech", 3)))
+    private val start = AppState(listOf(base, beach), tags = listOf("Beach"))
+
+    private fun trip(packs: List<String> = listOf("base", "beach"), end: String = "2026-07-05") =
+        PackLogic.saveTrip(start, "t", " Maui ", "2026-07-01", end, listOf("Beach"), packs)
+    private fun AppState.item(name: String) = trips[0].items.single { it.name == name }
+
+    @Test fun daysCountBothEnds() {
+        assertEquals(5, PackLogic.tripDays("2026-07-01", "2026-07-05"))
+        assertEquals(1, PackLogic.tripDays("2026-07-01", "2026-07-01"))
+        assertEquals(1, PackLogic.tripDays(null, null))
+        assertEquals(1, PackLogic.tripDays("2026-07-05", "2026-07-01"))
+        assertEquals(1, PackLogic.tripDays("junk", "2026-07-01"))
+    }
+
+    @Test fun suggestsByTagAndEveryTrip() {
+        assertTrue(PackLogic.isSuggested(base, emptyList()))
+        assertTrue(PackLogic.isSuggested(beach, listOf("beach")))
+        assertFalse(PackLogic.isSuggested(beach, listOf("Camping")))
+    }
+
+    @Test fun mergesDuplicatesAndScalesPerDay() {
+        val s = trip()
+        assertEquals("Maui", s.trips[0].name)
+        assertEquals(3, s.trips[0].items.size)
+        assertEquals(5, s.item("Socks").quantity)
+        assertEquals(3, s.item("charger").quantity)
+    }
+
+    @Test fun checkingOffNeverChangesThePack() {
+        val s = trip()
+        val t = PackLogic.togglePacked(s, "t", s.item("Socks").id)
+        assertTrue(t.item("Socks").packed)
+        assertEquals(start.packs, t.packs)
+    }
+
+    @Test fun itemCanStayOnTripOrGoToPackToo() {
+        val draft = ItemDraft("Snorkel", "Gear", 1, false)
+        val tripOnly = PackLogic.putTripItem(trip(), "t", draft)
+        assertEquals(1, tripOnly.item("Snorkel").quantity)
+        assertEquals(start.packs, tripOnly.packs)
+        val both = PackLogic.putTripItem(trip(), "t", draft, alsoPackId = "beach")
+        assertTrue(both.packs[1].items.any { it.name == "Snorkel" })
+        assertEquals(base, both.packs[0])
+    }
+
+    @Test fun addingSameNameUpdatesInsteadOfDuplicating() {
+        val s = PackLogic.putTripItem(trip(), "t", ItemDraft("SOCKS", "Clothes", 9, false))
+        assertEquals(3, s.trips[0].items.size)
+        assertEquals(9, s.item("SOCKS").quantity)
+    }
+
+    @Test fun editingKeepsIdAndCheckmarkUnlessMoreNeeded() {
+        val s0 = trip(); val id = s0.item("Swimsuit").id
+        val s = PackLogic.togglePacked(s0, "t", id)
+        val less = PackLogic.putTripItem(s, "t", ItemDraft("Trunks", "Clothes", 1, false), id)
+        assertEquals(id, less.item("Trunks").id); assertTrue(less.item("Trunks").packed)
+        assertFalse(PackLogic.putTripItem(s, "t", ItemDraft("Trunks", "Clothes", 5, false), id).item("Trunks").packed)
+    }
+
+    @Test fun longerTripRescalesAndUnchecks() {
+        var s = trip()
+        s = PackLogic.togglePacked(s, "t", s.item("Socks").id)
+        s = PackLogic.togglePacked(s, "t", s.item("Swimsuit").id)
+        val longer = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-08", listOf("Beach"), emptyList())
+        assertEquals(1, longer.trips.size)
+        assertEquals(8, longer.item("Socks").quantity)
+        assertFalse(longer.item("Socks").packed)
+        assertTrue(longer.item("Swimsuit").packed)
+    }
+
+    @Test fun addingPackLaterKeepsExistingItems() {
+        var s = trip(listOf("base"))
+        s = PackLogic.togglePacked(s, "t", s.item("Charger").id)
+        s = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", emptyList(), listOf("beach"))
+        assertEquals(listOf("base", "beach"), s.trips[0].packIds)
+        assertTrue(s.item("Charger").packed); assertEquals(1, s.item("Charger").quantity)
+        assertEquals(3, s.trips[0].items.size)
+    }
+
+    @Test fun tripBecomesReusablePack() {
+        val p = PackLogic.tripAsPack(trip().trips[0], "new", "Maui list")
+        assertEquals(listOf("Beach"), p.tags)
+        assertEquals(1, p.items.first { it.name == "Socks" }.quantity)
+        assertTrue(p.items.first { it.name == "Socks" }.perDay)
+    }
+
+    @Test fun tags() {
+        assertEquals(1, PackLogic.addTag(start, " beach ").tags.size)
+        assertEquals(2, PackLogic.addTag(start, "Ski").tags.size)
+        val d = PackLogic.deleteTag(trip(), "Beach")
+        assertTrue(d.tags.isEmpty() && d.packs[1].tags.isEmpty() && d.trips[0].tags.isEmpty())
+    }
+
+    @Test fun pastTrips() {
+        val t = trip().trips[0]
+        assertFalse(PackLogic.isPast(t, LocalDate.parse("2026-07-05")))
+        assertTrue(PackLogic.isPast(t, LocalDate.parse("2026-07-06")))
+        assertFalse(PackLogic.isPast(Trip("x"), LocalDate.parse("2026-07-06")))
+    }
+
+    @Test fun jsonRoundTripAndBadFiles() {
+        val s = trip()
+        assertEquals(s, StateJson.read(StateJson.write(s)))
+        assertEquals(5, StateJson.read(StateJson.write(StarterPacks.state()))!!.packs.size)
+        for (bad in listOf("", "hi", "[]", "{}", """{"packs":null,"trips":[]}""",
+            """{"packs":[{"id":"a","items":null}],"trips":[]}""", """{"packs":[],"trips":[{"name":"x"}]}"""))
+            assertNull(bad, StateJson.read(bad))
+    }
+
+    @Test fun readsReleaseVersion() {
+        assertEquals(42, PackLogic.releaseVersion("versionCode: 42 (built from abc1234)"))
+        assertNull(PackLogic.releaseVersion("nothing")); assertNull(PackLogic.releaseVersion(null))
+    }
+}

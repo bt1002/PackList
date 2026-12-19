@@ -1,0 +1,161 @@
+package com.packlist.app.data
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+/** All the packing rules, with no Android code so they can be unit tested. */
+object PackLogic {
+    fun newId(): String = UUID.randomUUID().toString()
+
+    fun sameName(a: String, b: String): Boolean = key(a) == key(b)
+    private fun key(name: String) = name.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    fun parseDate(iso: String?): LocalDate? = iso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+    /** Days including both ends; 1 when the trip has no usable dates. */
+    fun tripDays(start: String?, end: String?): Int {
+        val s = parseDate(start) ?: return 1
+        val e = parseDate(end) ?: return 1
+        return (ChronoUnit.DAYS.between(s, e) + 1).coerceIn(1, 365).toInt()
+    }
+
+    fun isPast(trip: Trip, today: LocalDate): Boolean =
+        (parseDate(trip.endDate) ?: parseDate(trip.startDate))?.isBefore(today) ?: false
+
+    /** Is this pack a match for a trip with these type tags? */
+    fun isSuggested(pack: Pack, tripTags: List<String>): Boolean =
+        pack.everyTrip || pack.tags.any { t -> tripTags.any { sameName(it, t) } }
+
+    private fun toTripItem(item: PackItem, days: Int) = TripItem(
+        id = newId(),
+        name = item.name.trim(),
+        category = item.category,
+        quantity = (if (item.perDay) item.quantity * days else item.quantity).coerceAtLeast(1),
+        perDayRate = if (item.perDay) item.quantity else null,
+    )
+
+    /**
+     * Adds packs to a list. The same item in several packs appears once, with the largest
+     * quantity. Items already in [existing] are left exactly as they are, checkmarks included.
+     */
+    fun mergePacks(existing: List<TripItem>, packs: List<Pack>, days: Int): List<TripItem> {
+        val already = existing.map { key(it.name) }.toSet()
+        val added = LinkedHashMap<String, TripItem>()
+        packs.flatMap { it.items }.filter { it.name.isNotBlank() }.forEach { item ->
+            val k = key(item.name)
+            if (k in already) return@forEach
+            val next = toTripItem(item, days)
+            val current = added[k]
+            if (current == null || next.quantity > current.quantity) added[k] = next
+        }
+        return existing + added.values
+    }
+
+    /** Re-scales per-day items after a date change. Needing more of something un-checks it. */
+    fun rescale(items: List<TripItem>, days: Int): List<TripItem> = items.map { item ->
+        val rate = item.perDayRate ?: return@map item
+        val quantity = (rate * days).coerceAtLeast(1)
+        item.copy(quantity = quantity, packed = item.packed && quantity <= item.quantity)
+    }
+
+    /** Creates the trip, or updates it when [tripId] already exists. [packIds] are packs to add. */
+    fun saveTrip(
+        state: AppState, tripId: String, name: String, start: String?, end: String?,
+        tags: List<String>, packIds: List<String>,
+    ): AppState {
+        val old = state.trips.firstOrNull { it.id == tripId }
+        val days = tripDays(start, end)
+        val newPacks = state.packs.filter { it.id in packIds && it.id !in old?.packIds.orEmpty() }
+        val kept = old?.items.orEmpty().let { if (old != null && old.days != days) rescale(it, days) else it }
+        val trip = Trip(
+            id = tripId, name = name.trim(), startDate = start, endDate = end, tags = tags,
+            packIds = old?.packIds.orEmpty() + newPacks.map { it.id },
+            items = mergePacks(kept, newPacks, days),
+        )
+        return if (old == null) state.copy(trips = state.trips + trip)
+        else state.copy(trips = state.trips.map { if (it.id == tripId) trip else it })
+    }
+
+    private fun AppState.mapTrip(id: String, f: (Trip) -> Trip) =
+        copy(trips = trips.map { if (it.id == id) f(it) else it })
+
+    private fun AppState.mapPack(id: String, f: (Pack) -> Pack) =
+        copy(packs = packs.map { if (it.id == id) f(it) else it })
+
+    fun updatePack(state: AppState, packId: String, f: (Pack) -> Pack): AppState = state.mapPack(packId, f)
+
+    fun updateTrip(state: AppState, tripId: String, f: (Trip) -> Trip): AppState = state.mapTrip(tripId, f)
+
+    fun togglePacked(state: AppState, tripId: String, itemId: String): AppState = state.mapTrip(tripId) { t ->
+        t.copy(items = t.items.map { if (it.id == itemId) it.copy(packed = !it.packed) else it })
+    }
+
+    /**
+     * Adds or edits an item on a trip, and saves it to a pack too when [alsoPackId] is given.
+     * Adding a name that's already listed updates that line instead of duplicating it.
+     */
+    fun putTripItem(
+        state: AppState, tripId: String, draft: ItemDraft, itemId: String? = null, alsoPackId: String? = null,
+    ): AppState {
+        if (draft.name.isBlank()) return state
+        val withTrip = state.mapTrip(tripId) { trip ->
+            val fresh = toTripItem(draft.toPackItem(), trip.days)
+            val match = trip.items.firstOrNull { it.id == itemId }
+                ?: trip.items.firstOrNull { itemId == null && sameName(it.name, fresh.name) }
+            if (match == null) trip.copy(items = trip.items + fresh)
+            else {
+                val packed = match.packed && fresh.quantity <= match.quantity
+                trip.copy(items = trip.items.map {
+                    if (it.id == match.id) fresh.copy(id = match.id, packed = packed) else it
+                })
+            }
+        }
+        return if (alsoPackId == null) withTrip else putPackItem(withTrip, alsoPackId, draft)
+    }
+
+    fun putPackItem(state: AppState, packId: String, draft: ItemDraft, itemId: String? = null): AppState {
+        if (draft.name.isBlank()) return state
+        return state.mapPack(packId) { pack ->
+            val fresh = draft.toPackItem()
+            val match = pack.items.firstOrNull { it.id == itemId }
+                ?: pack.items.firstOrNull { itemId == null && sameName(it.name, fresh.name) }
+            if (match == null) pack.copy(items = pack.items + fresh)
+            else pack.copy(items = pack.items.map { if (it.id == match.id) fresh.copy(id = match.id) else it })
+        }
+    }
+
+    private fun ItemDraft.toPackItem() =
+        PackItem(newId(), name.trim(), category, quantity.coerceIn(1, 99), perDay)
+
+    /** Turns a finished list into a new reusable pack, keeping per-day items per-day. */
+    fun tripAsPack(trip: Trip, packId: String, name: String): Pack = Pack(
+        id = packId, name = name.trim(), tags = trip.tags,
+        items = trip.items.map {
+            PackItem(newId(), it.name, it.category, it.perDayRate ?: it.quantity, it.perDayRate != null)
+        },
+    )
+
+    fun duplicatePack(pack: Pack, packId: String): Pack = pack.copy(
+        id = packId, name = "${pack.name} copy", everyTrip = false,
+        items = pack.items.map { it.copy(id = newId()) },
+    )
+
+    fun addTag(state: AppState, tag: String): AppState {
+        val t = tag.trim()
+        return if (t.isEmpty() || state.tags.any { sameName(it, t) }) state else state.copy(tags = state.tags + t)
+    }
+
+    fun deleteTag(state: AppState, tag: String): AppState {
+        fun List<String>.without() = filterNot { sameName(it, tag) }
+        return AppState(
+            packs = state.packs.map { it.copy(tags = it.tags.without()) },
+            trips = state.trips.map { it.copy(tags = it.tags.without()) },
+            tags = state.tags.without(),
+        )
+    }
+
+    /** Reads the build number CI writes into the release notes. */
+    fun releaseVersion(notes: String?): Int? =
+        Regex("versionCode:\\s*(\\d+)").find(notes.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+}

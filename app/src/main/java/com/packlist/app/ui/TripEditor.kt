@@ -1,0 +1,169 @@
+package com.packlist.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import com.packlist.app.data.AppState
+import com.packlist.app.data.Pack
+import com.packlist.app.data.PackLogic
+import com.packlist.app.data.Store
+import com.packlist.app.data.Trip
+import java.time.Instant
+import java.time.ZoneOffset
+
+/** Creates a trip, or edits one when [trip] is given. Packs already used on the trip stay on it. */
+@Composable
+fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, onSaved: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(trip?.name ?: "") }
+    var start by rememberSaveable { mutableStateOf(trip?.startDate) }
+    var end by rememberSaveable { mutableStateOf(trip?.endDate) }
+    var tags by rememberSaveable { mutableStateOf(ArrayList(trip?.tags.orEmpty())) }
+    // Packs the user ticked or unticked by hand; everything else follows the trip type.
+    var ticked by rememberSaveable { mutableStateOf(ArrayList<String>()) }
+    var unticked by rememberSaveable { mutableStateOf(ArrayList<String>()) }
+    var pickDates by remember { mutableStateOf(false) }
+
+    fun isUsed(p: Pack) = trip != null && p.id in trip.packIds
+    fun isOn(p: Pack) = isUsed(p) || p.id in ticked ||
+        (trip == null && p.id !in unticked && PackLogic.isSuggested(p, tags))
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (trip == null) "New trip" else "Edit trip") },
+                navigationIcon = { BackButton(onBack) },
+                actions = {
+                    Button(
+                        enabled = name.isNotBlank(), modifier = Modifier.padding(end = 12.dp),
+                        onClick = {
+                            val id = trip?.id ?: PackLogic.newId()
+                            val packs = state.packs.filter { isOn(it) }.map { it.id }
+                            store.update { PackLogic.saveTrip(it, id, name, start, end, tags.toList(), packs) }
+                            onSaved(id)
+                        },
+                    ) { Text(if (trip == null) "Create" else "Save") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            OutlinedTextField(
+                value = name, onValueChange = { name = it }, label = { Text("Trip name") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            )
+            SectionTitle("Dates")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { pickDates = true }) { Text(dateRange(start, end) ?: "Choose dates") }
+                if (start != null) TextButton(onClick = { start = null; end = null }) { Text("Clear") }
+            }
+            Text("Trip length sets how many of each per-day item you need.", style = MaterialTheme.typography.bodySmall)
+
+            SectionTitle("Trip type")
+            TagPicker(
+                state.tags, tags, onChange = { tags = ArrayList(it) },
+                onNewTag = { tag -> store.update { PackLogic.addTag(it, tag) } },
+            )
+
+            SectionTitle("Packs")
+            val (matching, others) = state.packs.partition { isUsed(it) || PackLogic.isSuggested(it, tags) }
+            (matching + others).forEach { pack ->
+                val on = isOn(pack)
+                val toggle = {
+                    if (on) {
+                        ticked = ArrayList(ticked - pack.id); unticked = ArrayList(unticked + pack.id)
+                    } else {
+                        unticked = ArrayList(unticked - pack.id); ticked = ArrayList(ticked + pack.id)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = !isUsed(pack)) { toggle() }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = on, onCheckedChange = { toggle() }, enabled = !isUsed(pack))
+                    Column {
+                        Text(pack.name)
+                        val note = when {
+                            isUsed(pack) -> "Already on this trip"
+                            pack.everyTrip -> "Every trip"
+                            PackLogic.isSuggested(pack, tags) -> "Matches this trip type"
+                            else -> null
+                        }
+                        Text(
+                            listOfNotNull("${pack.items.size} items", note).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+            if (state.packs.isEmpty()) Text("You have no packs yet. You can still add items to the trip one by one.")
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+
+    if (pickDates) DatesDialog(start, end, onDismiss = { pickDates = false }) { s, e ->
+        start = s; end = e; pickDates = false
+    }
+}
+
+@Composable
+private fun DatesDialog(start: String?, end: String?, onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
+    // The picker works in UTC midnights, so convert in UTC both ways to avoid off-by-one days.
+    fun millis(iso: String?) = PackLogic.parseDate(iso)?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+    fun iso(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+    val picker = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = millis(start), initialSelectedEndDateMillis = millis(end),
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = picker.selectedStartDateMillis != null,
+                onClick = {
+                    picker.selectedStartDateMillis?.let { s ->
+                        onPick(iso(s), iso(picker.selectedEndDateMillis ?: s))
+                    }
+                },
+            ) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    ) {
+        DateRangePicker(state = picker, modifier = Modifier.weight(1f), title = {
+            Text("First and last day", Modifier.padding(start = 24.dp, top = 16.dp))
+        })
+    }
+}
