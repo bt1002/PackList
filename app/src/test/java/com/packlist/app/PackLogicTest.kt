@@ -185,6 +185,32 @@ class PackLogicTest {
         assertEquals(s.trips[0].items, r.trips[0].items)
     }
 
+    @Test fun healthItemAddedToStarterEssentials() {
+        val s0 = StarterPacks.state(); val ess = s0.packs[0].id
+        val vitamins = ItemDraft("Vitamins", "Health", 1, true)
+        val s1 = PackLogic.saveTrip(s0, "t", "Maui", "2026-07-01", "2026-07-05", emptyList(), listOf(ess), half)
+        // Added now: lands on the trip by itself, also after a save and reload.
+        val now = StateJson.read(StateJson.write(PackLogic.putPackItem(s1, ess, vitamins, today = during)))!!
+        assertEquals("Health", now.item("Vitamins").category); assertEquals(5, now.item("Vitamins").quantity)
+        // Added by an older version: only in the pack, so the trip offers it.
+        val old = PackLogic.updatePack(s1, ess) { it.copy(items = it.items + PackItem("v", "Vitamins", "Health", 1, true)) }
+        assertEquals(listOf("Vitamins"), PackLogic.missingItems(old, old.trips[0]).map { it.name })
+        val added = PackLogic.addMissingItems(old, "t")
+        assertEquals(5, added.item("Vitamins").quantity)
+        assertTrue(PackLogic.missingItems(added, added.trips[0]).isEmpty())
+        val left = PackLogic.skipMissingItems(old, "t")
+        assertTrue(PackLogic.missingItems(left, left.trips[0]).isEmpty())
+        assertEquals(old.trips[0].items, left.trips[0].items)
+    }
+
+    @Test fun removedItemIsNotOfferedBack() {
+        val s = trip(); val socks = s.item("Socks")
+        val r = PackLogic.removeTripItem(s, "t", socks)
+        assertTrue(PackLogic.missingItems(r, r.trips[0]).isEmpty())
+        val u = PackLogic.restoreTripItem(r, "t", socks)
+        assertTrue(u.trips[0].skipped.isEmpty()); assertEquals(socks, u.item("Socks"))
+    }
+
     @Test fun washerChoices() {
         val added = PackLogic.putMultiplier(start, half)
         assertEquals(4, added.multipliers.size)

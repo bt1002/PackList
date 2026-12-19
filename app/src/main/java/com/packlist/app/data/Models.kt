@@ -51,6 +51,8 @@ data class Trip(
     val items: List<TripItem> = emptyList(),
     /** A copy of the chosen multiplier, so editing the choices never changes a list. Null is ×1. */
     val washer: Multiplier? = null,
+    /** Pack items deliberately left off this trip, so they aren't offered again. */
+    val skipped: List<String> = emptyList(),
 ) {
     val packedCount: Int get() = items.count { it.packed }
     val washPercent: Int get() = washer?.percent ?: 100

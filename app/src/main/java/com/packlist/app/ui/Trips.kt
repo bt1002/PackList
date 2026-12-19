@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -31,6 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -204,6 +206,26 @@ fun TripScreen(
                     )
                 }
             }
+            val missing = PackLogic.missingItems(state, trip)
+            if (missing.isNotEmpty()) item(key = "missing") {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+                        Text("In your packs but not on this trip", style = MaterialTheme.typography.titleMedium)
+                        Text(missing.joinToString { it.name })
+                        Row(Modifier.padding(top = 8.dp)) {
+                            Button(onClick = { store.update { PackLogic.addMissingItems(it, trip.id) } }) {
+                                Text(if (missing.size == 1) "Add item" else "Add ${missing.size} items")
+                            }
+                            TextButton(onClick = { store.update { PackLogic.skipMissingItems(it, trip.id) } }) {
+                                Text("Leave off")
+                            }
+                        }
+                    }
+                }
+            }
             if (shown.isEmpty()) item(key = "empty") {
                 Text(
                     if (trip.items.isEmpty()) "Tap Add item, or use the menu to add a pack." else "Everything is packed.",
@@ -234,9 +256,9 @@ fun TripScreen(
             savePacks, onDismiss = { editing = null },
             onDelete = {
                 editing = null
-                store.update { s -> PackLogic.updateTrip(s, trip.id) { t -> t.copy(items = t.items.filterNot { it.id == item.id }) } }
+                store.update { PackLogic.removeTripItem(it, trip.id, item) }
                 scope.offerUndo(snackbar, "${item.name} removed") {
-                    store.update { s -> PackLogic.updateTrip(s, trip.id) { it.copy(items = it.items + item) } }
+                    store.update { PackLogic.restoreTripItem(it, trip.id, item) }
                 }
             },
         ) { draft, packId -> store.update { PackLogic.putTripItem(it, trip.id, draft, item.id, packId) } }

@@ -100,6 +100,7 @@ object PackLogic {
             id = tripId, name = name.trim(), startDate = start, endDate = end, tags = tags,
             packIds = oldIds.filterNot { it in removedIds } + newPacks.map { it.id },
             items = mergePacks(kept, newPacks, days, percent), washer = washer,
+            skipped = old?.skipped.orEmpty(),
         )
         return if (old == null) state.copy(trips = state.trips + trip)
         else state.copy(trips = state.trips.map { if (it.id == tripId) trip else it })
@@ -148,6 +149,27 @@ object PackLogic {
         state.trips.filter { t ->
             packId in t.packIds && !isPast(t, today) && t.items.none { sameName(it.name, name) }
         }
+
+    /** Items in the trip's packs that aren't on its list and weren't deliberately left off. */
+    fun missingItems(state: AppState, trip: Trip): List<TripItem> =
+        mergePacks(trip.items, state.packs.filter { it.id in trip.packIds }, trip.days, trip.washPercent)
+            .drop(trip.items.size)
+            .filter { item -> trip.skipped.none { sameName(it, item.name) } }
+
+    fun addMissingItems(state: AppState, tripId: String): AppState =
+        state.mapTrip(tripId) { it.copy(items = it.items + missingItems(state, it)) }
+
+    fun skipMissingItems(state: AppState, tripId: String): AppState =
+        state.mapTrip(tripId) { t -> t.copy(skipped = t.skipped + missingItems(state, t).map { it.name }) }
+
+    /** Takes an item off a trip and remembers that, so its pack doesn't offer it back. */
+    fun removeTripItem(state: AppState, tripId: String, item: TripItem): AppState = state.mapTrip(tripId) { t ->
+        t.copy(items = t.items.filterNot { it.id == item.id }, skipped = t.skipped + item.name)
+    }
+
+    fun restoreTripItem(state: AppState, tripId: String, item: TripItem): AppState = state.mapTrip(tripId) { t ->
+        t.copy(items = t.items + item, skipped = t.skipped.filterNot { sameName(it, item.name) })
+    }
 
     /** Everything in the trip's packs that isn't on its list is added; nothing already listed changes. */
     fun addMissing(state: AppState, tripId: String): AppState = state.mapTrip(tripId) { t ->
