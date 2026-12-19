@@ -35,7 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.packlist.app.data.CATEGORIES
+import com.packlist.app.data.CLOTHES
 import com.packlist.app.data.ItemDraft
+import com.packlist.app.data.Multiplier
 import com.packlist.app.data.Pack
 import com.packlist.app.data.PackLogic
 import com.packlist.app.data.Trip
@@ -79,6 +81,38 @@ fun TagPicker(all: List<String>, selected: List<String>, onChange: (List<String>
         val existing = all.firstOrNull { PackLogic.sameName(it, name) } ?: name
         if (selected.none { PackLogic.sameName(it, existing) }) onChange(selected + existing)
     }
+}
+
+/** Names a washer choice and sets its multiplier in steps of 0.05. */
+@Composable
+fun MultiplierDialog(initial: Multiplier?, onDismiss: () -> Unit, onSave: (Multiplier) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
+    var percent by rememberSaveable { mutableStateOf(initial?.percent ?: 50) }
+    val draft = Multiplier(initial?.id ?: PackLogic.newId(), name.trim(), percent)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "New washer choice" else "Edit washer choice") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, label = { Text("Name, like Laundromat") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+                SectionTitle("Multiplier")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { percent -= 5 }, enabled = percent > 5) { Text("−") }
+                    Text(draft.label, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
+                    OutlinedButton(onClick = { percent += 5 }, enabled = percent < 200) { Text("+") }
+                }
+                Text(
+                    "10 days of socks: pack ${PackLogic.perDayQuantity(1, 10, CLOTHES, percent)}",
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(draft) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

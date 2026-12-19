@@ -1,7 +1,9 @@
 package com.packlist.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,10 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.packlist.app.data.AppState
+import com.packlist.app.data.CLOTHES
 import com.packlist.app.data.Pack
 import com.packlist.app.data.PackLogic
 import com.packlist.app.data.Store
@@ -49,6 +56,8 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
     var start by rememberSaveable { mutableStateOf(trip?.startDate) }
     var end by rememberSaveable { mutableStateOf(trip?.endDate) }
     var tags by rememberSaveable { mutableStateOf(ArrayList(trip?.tags.orEmpty())) }
+    var washer by rememberSaveable { mutableStateOf(trip?.washer) }
+    var addingWasher by remember { mutableStateOf(false) }
     // Packs the user ticked or unticked by hand; everything else follows the trip type.
     var ticked by rememberSaveable { mutableStateOf(ArrayList<String>()) }
     var unticked by rememberSaveable { mutableStateOf(ArrayList<String>()) }
@@ -69,7 +78,7 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
                         onClick = {
                             val id = trip?.id ?: PackLogic.newId()
                             val packs = state.packs.filter { isOn(it) }.map { it.id }
-                            store.update { PackLogic.saveTrip(it, id, name, start, end, tags.toList(), packs) }
+                            store.update { PackLogic.saveTrip(it, id, name, start, end, tags.toList(), packs, washer) }
                             onSaved(id)
                         },
                     ) { Text(if (trip == null) "Create" else "Save") }
@@ -97,6 +106,25 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
             TagPicker(
                 state.tags, tags, onChange = { tags = ArrayList(it) },
                 onNewTag = { tag -> store.update { PackLogic.addTag(it, tag) } },
+            )
+
+            SectionTitle("Washing machine")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = washer == null, onClick = { washer = null }, label = { Text("None ×1") })
+                // A choice edited or deleted in Settings since this trip was saved still shows as its own chip.
+                (state.multipliers + listOfNotNull(trip?.washer, washer)).distinct().forEach { m ->
+                    FilterChip(selected = washer == m, onClick = { washer = m }, label = { Text("${m.name} ${m.label}") })
+                }
+                FilterChip(
+                    selected = false, onClick = { addingWasher = true }, label = { Text("New choice") },
+                    leadingIcon = { Icon(Icons.Filled.Add, null) },
+                )
+            }
+            val days = PackLogic.tripDays(start, end)
+            val each = PackLogic.perDayQuantity(1, days, CLOTHES, washer?.percent ?: 100)
+            Text(
+                "For $days ${if (days == 1) "day" else "days"}, pack $each of each one-per-day clothing item.",
+                style = MaterialTheme.typography.bodySmall,
             )
 
             SectionTitle("Packs")
@@ -135,6 +163,11 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
         }
     }
 
+    if (addingWasher) MultiplierDialog(null, onDismiss = { addingWasher = false }) { m ->
+        addingWasher = false
+        store.update { PackLogic.putMultiplier(it, m) }
+        washer = m
+    }
     if (pickDates) DatesDialog(start, end, onDismiss = { pickDates = false }) { s, e ->
         start = s; end = e; pickDates = false
     }

@@ -177,6 +177,7 @@ fun TripScreen(
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     val details = listOfNotNull(
                         dateRange(trip.startDate, trip.endDate), trip.tags.joinToString().ifEmpty { null },
+                        trip.washer?.let { "${it.name} ${it.label}" },
                     )
                     if (details.isNotEmpty()) Text(details.joinToString(" · "))
                     Spacer(Modifier.height(12.dp))

@@ -103,6 +103,52 @@ class PackLogicTest {
         assertTrue(d.tags.isEmpty() && d.packs[1].tags.isEmpty() && d.trips[0].tags.isEmpty())
     }
 
+    private val half = Multiplier("h", "One wash", 50)
+    private fun wash(s: AppState, m: Multiplier?, end: String = "2026-07-05") =
+        PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", end, listOf("Beach"), listOf("base", "beach"), m)
+
+    @Test fun washerScalesPerDayClothesAndRoundsUp() {
+        val s = wash(start, half)
+        assertEquals(3, s.item("Socks").quantity) // 5 days x 0.5
+        assertEquals(2, s.item("Swimsuit").quantity) // fixed count
+        assertEquals(1, PackLogic.perDayQuantity(1, 1, "Clothes", 5))
+        assertEquals(4, PackLogic.perDayQuantity(1, 10, "Clothes", 35))
+        assertEquals(10, PackLogic.perDayQuantity(1, 10, "Health", 25))
+    }
+
+    @Test fun changingWasherRescalesAndUnchecksWhenMoreNeeded() {
+        var s = trip()
+        s = PackLogic.togglePacked(s, "t", s.item("Socks").id)
+        s = wash(s, half)
+        assertEquals(3, s.item("Socks").quantity); assertTrue(s.item("Socks").packed)
+        s = wash(s, null)
+        assertEquals(5, s.item("Socks").quantity); assertFalse(s.item("Socks").packed)
+    }
+
+    @Test fun washerAppliesToItemsAddedLaterAndPackKeepsRate() {
+        val s = PackLogic.putTripItem(wash(start, half), "t", ItemDraft("Shirts", "Clothes", 2, true), alsoPackId = "base")
+        assertEquals(5, s.item("Shirts").quantity)
+        assertEquals(2, s.packs[0].items.last().quantity)
+        assertEquals(1, PackLogic.tripAsPack(s.trips[0], "n", "n").items.first { it.name == "Socks" }.quantity)
+    }
+
+    @Test fun washerChoices() {
+        val added = PackLogic.putMultiplier(start, half)
+        assertEquals(4, added.multipliers.size)
+        val edited = PackLogic.putMultiplier(wash(added, half), half.copy(percent = 75))
+        assertEquals(4, edited.multipliers.size); assertEquals(50, edited.trips[0].washPercent)
+        assertEquals(4, PackLogic.deleteTag(added, "Beach").multipliers.size)
+        assertEquals("×0.5", half.label); assertEquals("×0.35", half.copy(percent = 35).label)
+        assertEquals("×1", half.copy(percent = 100).label)
+    }
+
+    @Test fun savesFromFirstVersionStillLoad() {
+        val old = """{"packs":[],"trips":[{"id":"a","name":"Old","tags":[],"packIds":[],"items":[]}],"tags":["Beach"]}"""
+        val s = StateJson.read(old)!!
+        assertEquals(3, s.multipliers.size); assertNull(s.trips[0].washer); assertEquals(100, s.trips[0].washPercent)
+        val w = wash(start, half); assertEquals(w, StateJson.read(StateJson.write(w)))
+    }
+
     @Test fun pastTrips() {
         val t = trip().trips[0]
         assertFalse(PackLogic.isPast(t, LocalDate.parse("2026-07-05")))

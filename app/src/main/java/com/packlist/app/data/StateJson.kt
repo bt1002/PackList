@@ -22,6 +22,7 @@ object StateJson {
             check(t.id.isNotEmpty()); t.name.length; t.packIds.size; t.tags.forEach { it.length }
             t.items.forEach { it.id.length + it.name.length + it.category.length }
         }
+        (state.multipliers + state.trips.mapNotNull { it.washer }).forEach { check(it.id.length + it.name.length > 0 && it.percent in 5..200) }
         state.tags.forEach { it.length }
         state
     }.getOrNull()

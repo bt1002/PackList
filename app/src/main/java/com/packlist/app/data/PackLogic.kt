@@ -27,11 +27,21 @@ object PackLogic {
     fun isSuggested(pack: Pack, tripTags: List<String>): Boolean =
         pack.everyTrip || pack.tags.any { t -> tripTags.any { sameName(it, t) } }
 
-    private fun toTripItem(item: PackItem, days: Int) = TripItem(
+    /**
+     * How many to pack of a per-day item, rounded up. The washer multiplier only touches clothes:
+     * a washing machine doesn't mean fewer daily pills or contact lenses.
+     */
+    fun perDayQuantity(rate: Int, days: Int, category: String, washPercent: Int): Int {
+        val percent = if (category == CLOTHES) washPercent else 100
+        return ((rate * days * percent + 99) / 100).coerceAtLeast(1)
+    }
+
+    private fun toTripItem(item: PackItem, days: Int, washPercent: Int) = TripItem(
         id = newId(),
         name = item.name.trim(),
         category = item.category,
-        quantity = (if (item.perDay) item.quantity * days else item.quantity).coerceAtLeast(1),
+        quantity = if (item.perDay) perDayQuantity(item.quantity, days, item.category, washPercent)
+        else item.quantity.coerceAtLeast(1),
         perDayRate = if (item.perDay) item.quantity else null,
     )
 
@@ -39,39 +49,42 @@ object PackLogic {
      * Adds packs to a list. The same item in several packs appears once, with the largest
      * quantity. Items already in [existing] are left exactly as they are, checkmarks included.
      */
-    fun mergePacks(existing: List<TripItem>, packs: List<Pack>, days: Int): List<TripItem> {
+    fun mergePacks(existing: List<TripItem>, packs: List<Pack>, days: Int, washPercent: Int = 100): List<TripItem> {
         val already = existing.map { key(it.name) }.toSet()
         val added = LinkedHashMap<String, TripItem>()
         packs.flatMap { it.items }.filter { it.name.isNotBlank() }.forEach { item ->
             val k = key(item.name)
             if (k in already) return@forEach
-            val next = toTripItem(item, days)
+            val next = toTripItem(item, days, washPercent)
             val current = added[k]
             if (current == null || next.quantity > current.quantity) added[k] = next
         }
         return existing + added.values
     }
 
-    /** Re-scales per-day items after a date change. Needing more of something un-checks it. */
-    fun rescale(items: List<TripItem>, days: Int): List<TripItem> = items.map { item ->
+    /** Re-scales per-day items after a date or washer change. Needing more of something un-checks it. */
+    fun rescale(items: List<TripItem>, days: Int, washPercent: Int = 100): List<TripItem> = items.map { item ->
         val rate = item.perDayRate ?: return@map item
-        val quantity = (rate * days).coerceAtLeast(1)
+        val quantity = perDayQuantity(rate, days, item.category, washPercent)
         item.copy(quantity = quantity, packed = item.packed && quantity <= item.quantity)
     }
 
     /** Creates the trip, or updates it when [tripId] already exists. [packIds] are packs to add. */
     fun saveTrip(
         state: AppState, tripId: String, name: String, start: String?, end: String?,
-        tags: List<String>, packIds: List<String>,
+        tags: List<String>, packIds: List<String>, washer: Multiplier? = null,
     ): AppState {
         val old = state.trips.firstOrNull { it.id == tripId }
         val days = tripDays(start, end)
+        val percent = washer?.percent ?: 100
         val newPacks = state.packs.filter { it.id in packIds && it.id !in old?.packIds.orEmpty() }
-        val kept = old?.items.orEmpty().let { if (old != null && old.days != days) rescale(it, days) else it }
+        val kept = old?.items.orEmpty().let { 
+            if (old != null && (old.days != days || old.washPercent != percent)) rescale(it, days, percent) else it
+         }
         val trip = Trip(
             id = tripId, name = name.trim(), startDate = start, endDate = end, tags = tags,
             packIds = old?.packIds.orEmpty() + newPacks.map { it.id },
-            items = mergePacks(kept, newPacks, days),
+            items = mergePacks(kept, newPacks, days, percent), washer = washer,
         )
         return if (old == null) state.copy(trips = state.trips + trip)
         else state.copy(trips = state.trips.map { if (it.id == tripId) trip else it })
@@ -100,7 +113,7 @@ object PackLogic {
     ): AppState {
         if (draft.name.isBlank()) return state
         val withTrip = state.mapTrip(tripId) { trip ->
-            val fresh = toTripItem(draft.toPackItem(), trip.days)
+            val fresh = toTripItem(draft.toPackItem(), trip.days, trip.washPercent)
             val match = trip.items.firstOrNull { it.id == itemId }
                 ?: trip.items.firstOrNull { itemId == null && sameName(it.name, fresh.name) }
             if (match == null) trip.copy(items = trip.items + fresh)
@@ -148,10 +161,20 @@ object PackLogic {
 
     fun deleteTag(state: AppState, tag: String): AppState {
         fun List<String>.without() = filterNot { sameName(it, tag) }
-        return AppState(
+        return state.copy(
             packs = state.packs.map { it.copy(tags = it.tags.without()) },
             trips = state.trips.map { it.copy(tags = it.tags.without()) },
             tags = state.tags.without(),
+        )
+    }
+
+    /** Adds a washer choice, or replaces the one with the same id. Trips keep the copy they have. */
+    fun putMultiplier(state: AppState, choice: Multiplier): AppState {
+        val m = choice.copy(name = choice.name.trim(), percent = choice.percent.coerceIn(5, 200))
+        if (m.name.isEmpty()) return state
+        return state.copy(
+            multipliers = if (state.multipliers.any { it.id == m.id }) state.multipliers.map { if (it.id == m.id) m else it }
+            else state.multipliers + m,
         )
     }
 

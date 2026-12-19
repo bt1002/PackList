@@ -2,6 +2,7 @@ package com.packlist.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,6 +71,8 @@ fun SettingsTab(
     scope: CoroutineScope, padding: PaddingValues,
 ) {
     val context = LocalContext.current
+    var addingWasher by rememberSaveable { mutableStateOf(false) }
+    var editingWasher by rememberSaveable { mutableStateOf<String?>(null) }
     var addingTag by rememberSaveable { mutableStateOf(false) }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -114,6 +117,22 @@ fun SettingsTab(
         OutlinedButton(onClick = { addingTag = true }) { Text("Add a trip type") }
 
         HorizontalDivider(Modifier.padding(top = 20.dp))
+        SectionTitle("Washing machine choices")
+        Text("Multiplies your per-day clothes. Tap one to edit it. Trips you've already made keep their numbers.",
+            style = MaterialTheme.typography.bodySmall)
+        state.multipliers.forEach { m ->
+            Row(Modifier.clickable { editingWasher = m.id }, verticalAlignment = Alignment.CenterVertically) {
+                Text(m.name, Modifier.weight(1f))
+                Text(m.label)
+                IconButton(onClick = {
+                    store.update { s -> s.copy(multipliers = s.multipliers.filterNot { it.id == m.id }) }
+                    scope.offerUndo(snackbar, "${m.name} deleted") { store.update { PackLogic.putMultiplier(it, m) } }
+                }) { Icon(Icons.Filled.Delete, "Delete ${m.name}") }
+            }
+        }
+        OutlinedButton(onClick = { addingWasher = true }) { Text("Add a washer choice") }
+
+        HorizontalDivider(Modifier.padding(top = 20.dp))
         SectionTitle("Backup")
         Text("Saves your packs and trips to a file you can restore on a new phone. Restoring replaces what's here now.",
             style = MaterialTheme.typography.bodySmall)
@@ -132,6 +151,14 @@ fun SettingsTab(
         Spacer(Modifier.height(32.dp))
     }
 
+    val editedWasher = state.multipliers.firstOrNull { it.id == editingWasher }
+    if (addingWasher || editedWasher != null) {
+        val close = { addingWasher = false; editingWasher = null }
+        MultiplierDialog(editedWasher, onDismiss = close) { m ->
+            close()
+            store.update { PackLogic.putMultiplier(it, m) }
+        }
+    }
     if (addingTag) NameDialog("New trip type", "Name, like Ski or Wedding", "", "Add", onDismiss = { addingTag = false }) { name ->
         addingTag = false
         store.update { PackLogic.addTag(it, name) }
