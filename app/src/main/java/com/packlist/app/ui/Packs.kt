@@ -43,6 +43,8 @@ import com.packlist.app.data.PackItem
 import com.packlist.app.data.PackLogic
 import com.packlist.app.data.Store
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 private fun packSummary(pack: Pack): String = listOfNotNull(
     if (pack.items.size == 1) "1 item" else "${pack.items.size} items",
@@ -148,7 +150,12 @@ fun PackScreen(
         change { it.copy(name = name) }
     }
     if (adding) ItemDialog(null, emptyList(), onDismiss = { adding = false }) { draft, _ ->
+        val trips = PackLogic.tripsMissing(store.state.value, pack.id, draft.name, LocalDate.now())
         store.update { PackLogic.putPackItem(it, pack.id, draft) }
+        if (trips.isNotEmpty()) scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar("${draft.name} also added to ${trips.joinToString { it.name }}")
+        }
     }
     pack.items.firstOrNull { it.id == editing }?.let { item ->
         ItemDialog(

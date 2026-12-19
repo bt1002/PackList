@@ -3,6 +3,7 @@
 Android packing list app. Make reusable packs, tag them with trip types, and each trip builds its own checklist.
 
 - **Packs** are templates. Checking things off on a trip never changes the pack.
+  New pack items are added to current and upcoming trips that use it; edits and deletions stay in the pack.
 - **Trip types** are your own tags (Beach, Work, Flying). Picking them on a trip suggests matching packs.
 - **Items** added to a trip can stay on that trip or be saved to a pack too. Quantities can be per day.
 - **Washing machine** choices multiply per-day clothes (One wash ×0.5, for example). Make your own in Settings.

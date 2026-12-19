@@ -132,6 +132,39 @@ class PackLogicTest {
         assertEquals(1, PackLogic.tripAsPack(s.trips[0], "n", "n").items.first { it.name == "Socks" }.quantity)
     }
 
+    private val during = LocalDate.parse("2026-07-03")
+    private val hat = ItemDraft("Hats", "Clothes", 1, true)
+
+    @Test fun newPackItemReachesUpcomingTripsUsingThatPack() {
+        val s0 = wash(start, half)
+        val s = PackLogic.putPackItem(s0, "base", hat, today = during)
+        assertEquals(3, s.item("Hats").quantity); assertFalse(s.item("Hats").packed)
+        assertEquals("Hats", s.packs[0].items.last().name)
+        assertEquals(s0.trips[0].items, s.trips[0].items.dropLast(1))
+        assertEquals(s0.trips, PackLogic.putPackItem(s0, "base", hat, today = LocalDate.parse("2026-08-01")).trips)
+        val other = trip(listOf("beach"))
+        assertEquals(other.trips, PackLogic.putPackItem(other, "base", hat, today = during).trips)
+    }
+
+    @Test fun packChangesNeverOverwriteTripItems() {
+        val s = trip()
+        assertEquals(s.trips, PackLogic.putPackItem(s, "base", ItemDraft("socks", "Clothes", 4, true), today = during).trips)
+        assertEquals(s.trips, PackLogic.putPackItem(s, "base", hat, "1", during).trips)
+    }
+
+    @Test fun savingFromOneTripDoesNotDuplicateThere() {
+        val s = PackLogic.putTripItem(trip(), "t", hat, alsoPackId = "base", today = during)
+        assertEquals(5, s.item("Hats").quantity)
+    }
+
+    @Test fun addMissingCatchesUpAnOlderTrip() {
+        val s0 = trip()
+        val late = PackLogic.updatePack(s0, "base") { it.copy(items = it.items + PackItem("9", "Razor", "Toiletries")) }
+        val s = PackLogic.addMissing(late, "t")
+        assertEquals(s0.trips[0].items, s.trips[0].items.dropLast(1)); assertEquals("Razor", s.trips[0].items.last().name)
+        assertEquals(s, PackLogic.addMissing(s, "t"))
+    }
+
     @Test fun washerChoices() {
         val added = PackLogic.putMultiplier(start, half)
         assertEquals(4, added.multipliers.size)

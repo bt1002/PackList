@@ -53,6 +53,7 @@ import com.packlist.app.data.TripItem
 import com.packlist.app.update.UpdateController
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @Composable
 fun TripsTab(state: AppState, updates: UpdateController, padding: PaddingValues, onOpen: (String) -> Unit) {
@@ -141,6 +142,20 @@ fun TripScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Add another pack") }, onClick = { menu = false; onEdit() })
+                        DropdownMenuItem(text = { Text("Add missing pack items") }, onClick = {
+                            menu = false
+                            val had = trip.items.map { it.id }.toSet()
+                            store.update { PackLogic.addMissing(it, trip.id) }
+                            val new = store.state.value.trips.firstOrNull { it.id == trip.id }?.items.orEmpty()
+                                .filterNot { it.id in had }
+                            if (new.isEmpty()) scope.launch { snackbar.showSnackbar("Nothing missing from this trip's packs") }
+                            else scope.offerUndo(snackbar, "Added ${new.joinToString { it.name }}") {
+                                val ids = new.map { it.id }.toSet()
+                                store.update { s ->
+                                    PackLogic.updateTrip(s, trip.id) { t -> t.copy(items = t.items.filterNot { it.id in ids }) }
+                                }
+                            }
+                        })
                         DropdownMenuItem(text = { Text("Save list as a pack") }, onClick = { menu = false; savingAsPack = true })
                         DropdownMenuItem(text = { Text("Uncheck everything") }, onClick = {
                             menu = false

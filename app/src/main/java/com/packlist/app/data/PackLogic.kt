@@ -110,6 +110,7 @@ object PackLogic {
      */
     fun putTripItem(
         state: AppState, tripId: String, draft: ItemDraft, itemId: String? = null, alsoPackId: String? = null,
+        today: LocalDate = LocalDate.now(),
     ): AppState {
         if (draft.name.isBlank()) return state
         val withTrip = state.mapTrip(tripId) { trip ->
@@ -124,12 +125,35 @@ object PackLogic {
                 })
             }
         }
-        return if (alsoPackId == null) withTrip else putPackItem(withTrip, alsoPackId, draft)
+        return if (alsoPackId == null) withTrip else putPackItem(withTrip, alsoPackId, draft, today = today)
     }
 
-    fun putPackItem(state: AppState, packId: String, draft: ItemDraft, itemId: String? = null): AppState {
+    /** Current and upcoming trips that use this pack but don't list [name] yet. */
+    fun tripsMissing(state: AppState, packId: String, name: String, today: LocalDate): List<Trip> =
+        state.trips.filter { t ->
+            packId in t.packIds && !isPast(t, today) && t.items.none { sameName(it.name, name) }
+        }
+
+    /** Everything in the trip's packs that isn't on its list is added; nothing already listed changes. */
+    fun addMissing(state: AppState, tripId: String): AppState = state.mapTrip(tripId) { t ->
+        t.copy(items = mergePacks(t.items, state.packs.filter { it.id in t.packIds }, t.days, t.washPercent))
+    }
+
+    /**
+     * Adds or edits a pack item. A new item also goes onto current and upcoming trips using the
+     * pack. Edits stay in the pack, so they can't overwrite what was adjusted on a trip.
+     */
+    fun putPackItem(
+        state: AppState, packId: String, draft: ItemDraft, itemId: String? = null,
+        today: LocalDate = LocalDate.now(),
+    ): AppState {
         if (draft.name.isBlank()) return state
-        return state.mapPack(packId) { pack ->
+        val missing = if (itemId == null) tripsMissing(state, packId, draft.name, today).map { it.id } else emptyList()
+        val added = Pack(items = listOf(draft.toPackItem()))
+        val withTrips = state.copy(trips = state.trips.map { t ->
+            if (t.id in missing) t.copy(items = mergePacks(t.items, listOf(added), t.days, t.washPercent)) else t
+        })
+        return withTrips.mapPack(packId) { pack ->
             val fresh = draft.toPackItem()
             val match = pack.items.firstOrNull { it.id == itemId }
                 ?: pack.items.firstOrNull { itemId == null && sameName(it.name, fresh.name) }
