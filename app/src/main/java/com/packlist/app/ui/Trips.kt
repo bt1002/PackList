@@ -1,10 +1,10 @@
 package com.packlist.app.ui
 
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -144,7 +143,7 @@ fun TripScreen(
     onBack: () -> Unit, onEdit: () -> Unit, onOpenPack: (String) -> Unit,
 ) {
     var status by rememberSaveable { mutableStateOf("all") }
-    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryFilter by rememberSaveable { mutableStateOf(ArrayList<String>()) }
     var packFilter by rememberSaveable { mutableStateOf(ArrayList<String>()) }
     var menu by remember { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -153,11 +152,11 @@ fun TripScreen(
 
     // Choices that no longer exist on this trip are ignored, so a stale filter can't hide everything.
     val categories = byCategory(trip.items) { it.category }.map { it.first }
-    val activeCategory = category?.takeIf { it in categories }
+    val activeCategories = categoryFilter.filter { it in categories }
     val packOptions = state.packs.filter { it.id in trip.packIds }.map { it.id to it.name } +
         (PackLogic.NO_PACK to "Not in a pack")
     val activePacks = packFilter.filter { id -> packOptions.any { it.first == id } }
-    val scoped = PackLogic.filterItems(state, trip, activeCategory, activePacks)
+    val scoped = PackLogic.filterItems(state, trip, activeCategories, activePacks)
     val shown = when (status) {
         "todo" -> scoped.filterNot { it.packed }
         "packed" -> scoped.filter { it.packed }
@@ -238,7 +237,7 @@ fun TripScreen(
             )
             if (trip.items.isNotEmpty()) {
                 TripFilters(
-                    status, { status = it }, scoped, categories, activeCategory, { category = it },
+                    status, { status = it }, scoped, categories, activeCategories, { categoryFilter = ArrayList(it) },
                     packOptions, activePacks, { packFilter = ArrayList(it) },
                 )
                 HorizontalDivider()
@@ -309,7 +308,7 @@ fun TripScreen(
     if (adding) ItemDialog(null, savePacks, onDismiss = { adding = false }) { draft, packId ->
         store.update { PackLogic.putTripItem(it, trip.id, draft, alsoPackId = packId) }
         // Don't let a filter hide what was just added.
-        category = null
+        categoryFilter = ArrayList()
         packFilter = ArrayList()
         if (status == "packed") status = "all"
     }
@@ -334,19 +333,18 @@ fun TripScreen(
     }
 }
 
-/** Both filter rows scroll sideways, so they stay one line each however many categories there are. */
+/** Status chips with counts, then the multi-select drop-downs on a row of their own so both fit a phone. */
 @Composable
 private fun TripFilters(
     status: String, onStatus: (String) -> Unit, scoped: List<TripItem>,
-    categories: List<String>, category: String?, onCategory: (String?) -> Unit,
+    categories: List<String>, chosenCategories: List<String>, onCategories: (List<String>) -> Unit,
     packs: List<Pair<String, String>>, chosenPacks: List<String>, onPacks: (List<String>) -> Unit,
 ) {
-    var packMenu by remember { mutableStateOf(false) }
     val packed = scoped.count { it.packed }
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
-        Column(Modifier.padding(vertical = 2.dp)) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+            // Wraps instead of running off screen when the phone's text size is large.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     Triple("all", "All", scoped.size),
                     Triple("todo", "To pack", scoped.size - packed),
@@ -354,36 +352,38 @@ private fun TripFilters(
                 ).forEach { (key, label, count) ->
                     FilterChip(selected = status == key, onClick = { onStatus(key) }, label = { Text("$label $count") })
                 }
-                Box {
-                    FilterChip(
-                        selected = chosenPacks.isNotEmpty(), onClick = { packMenu = true },
-                        label = { Text(if (chosenPacks.isEmpty()) "Packs" else "Packs ${chosenPacks.size}") },
-                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
-                    )
-                    DropdownMenu(expanded = packMenu, onDismissRequest = { packMenu = false }) {
-                        packs.forEach { (id, name) ->
-                            val on = id in chosenPacks
-                            DropdownMenuItem(
-                                text = { Text(name) },
-                                leadingIcon = { Checkbox(checked = on, onCheckedChange = null) },
-                                onClick = { onPacks(if (on) chosenPacks - id else chosenPacks + id) },
-                            )
-                        }
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("Show all packs") }, onClick = { onPacks(emptyList()); packMenu = false })
-                    }
-                }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = category == null, onClick = { onCategory(null) }, label = { Text("Everything") })
-                categories.forEach { c ->
-                    FilterChip(
-                        selected = category == c, label = { Text(c) },
-                        onClick = { onCategory(if (category == c) null else c) },
-                    )
-                }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterDropdown("Categories", categories.map { it to it }, chosenCategories, onCategories)
+                FilterDropdown("Packs", packs, chosenPacks, onPacks)
             }
+        }
+    }
+}
+
+/** A chip that opens a list of checkboxes. [options] are id to label; nothing chosen means no limit. */
+@Composable
+private fun FilterDropdown(
+    label: String, options: List<Pair<String, String>>, chosen: List<String>, onChange: (List<String>) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = chosen.isNotEmpty(), onClick = { open = true },
+            label = { Text(if (chosen.isEmpty()) label else "$label ${chosen.size}") },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (id, name) ->
+                val on = id in chosen
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    leadingIcon = { Checkbox(checked = on, onCheckedChange = null) },
+                    onClick = { onChange(if (on) chosen - id else chosen + id) },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Show all") }, onClick = { onChange(emptyList()); open = false })
         }
     }
 }

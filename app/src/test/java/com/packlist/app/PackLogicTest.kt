@@ -237,8 +237,10 @@ class PackLogicTest {
 
     @Test fun filtersByCategoryAndPacks() {
         val s = PackLogic.putTripItem(trip(), "t", ItemDraft("Book", "Other", 1, false)); val t = s.trips[0]
-        fun names(c: String?, vararg p: String) = PackLogic.filterItems(s, t, c, p.toList()).map { it.name.trim().lowercase() }.toSet()
-        assertEquals(t.items, PackLogic.filterItems(s, t, null, emptyList()))
+        fun names(c: String?, vararg p: String) = PackLogic.filterItems(s, t, listOfNotNull(c), p.toList()).map { it.name.trim().lowercase() }.toSet()
+        assertEquals(t.items, PackLogic.filterItems(s, t, emptyList(), emptyList()))
+        assertEquals(listOf("Socks", "Swimsuit", "Book"),
+            PackLogic.filterItems(s, t, listOf("Clothes", "Other"), emptyList()).map { it.name })
         assertEquals(setOf("socks", "swimsuit"), names("Clothes"))
         assertEquals(setOf("socks", "charger"), names(null, "base"))
         assertEquals(setOf("swimsuit", "charger"), names(null, "beach")) // in both packs, so it shows under both

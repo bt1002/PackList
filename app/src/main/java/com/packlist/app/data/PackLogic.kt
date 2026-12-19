@@ -87,9 +87,9 @@ object PackLogic {
     /** Stands in for a pack id when filtering for items that none of the trip's packs have. */
     const val NO_PACK = ""
 
-    /** The trip's items in [category] (null for all) from any of [packIds] (empty for all). */
-    fun filterItems(state: AppState, trip: Trip, category: String?, packIds: Collection<String>): List<TripItem> {
-        val inCategory = trip.items.filter { category == null || it.category == category }
+    /** The trip's items in any of [categories] and from any of [packIds]. Empty means no limit. */
+    fun filterItems(state: AppState, trip: Trip, categories: Collection<String>, packIds: Collection<String>): List<TripItem> {
+        val inCategory = trip.items.filter { categories.isEmpty() || it.category in categories }
         if (packIds.isEmpty()) return inCategory
         val packs = state.packs.filter { it.id in trip.packIds }
         val chosen = packs.filter { it.id in packIds }.flatMap { it.items }.map { key(it.name) }.toSet()
