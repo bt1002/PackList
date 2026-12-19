@@ -49,7 +49,7 @@ import com.packlist.app.data.Trip
 import java.time.Instant
 import java.time.ZoneOffset
 
-/** Creates a trip, or edits one when [trip] is given. Packs already used on the trip stay on it. */
+/** Creates a trip, or edits one when [trip] is given. Deselecting a pack takes its items off the trip. */
 @Composable
 fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, onSaved: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(trip?.name ?: "") }
@@ -64,8 +64,8 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
     var pickDates by remember { mutableStateOf(false) }
 
     fun isUsed(p: Pack) = trip != null && p.id in trip.packIds
-    fun isOn(p: Pack) = isUsed(p) || p.id in ticked ||
-        (trip == null && p.id !in unticked && PackLogic.isSuggested(p, tags))
+    fun isOn(p: Pack) = p.id in ticked ||
+        (p.id !in unticked && if (trip == null) PackLogic.isSuggested(p, tags) else isUsed(p))
 
     Scaffold(
         topBar = {
@@ -139,14 +139,15 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
                     }
                 }
                 Row(
-                    Modifier.fillMaxWidth().clickable(enabled = !isUsed(pack)) { toggle() }.padding(vertical = 2.dp),
+                    Modifier.fillMaxWidth().clickable { toggle() }.padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = on, onCheckedChange = { toggle() }, enabled = !isUsed(pack))
+                    Checkbox(checked = on, onCheckedChange = { toggle() })
                     Column {
                         Text(pack.name)
                         val note = when {
-                            isUsed(pack) -> "Already on this trip"
+                            isUsed(pack) && !on -> "Will be taken off this trip"
+                            isUsed(pack) -> "On this trip"
                             pack.everyTrip -> "Every trip"
                             PackLogic.isSuggested(pack, tags) -> "Matches this trip type"
                             else -> null
@@ -157,6 +158,16 @@ fun TripEditor(state: AppState, store: Store, trip: Trip?, onBack: () -> Unit, o
                         )
                     }
                 }
+            }
+            val (staying, leaving) = state.packs.filter { isUsed(it) || isOn(it) }.partition { isOn(it) }
+            val lost = PackLogic.itemsOnlyFrom(trip?.items.orEmpty(), leaving, staying)
+            if (lost.isNotEmpty()) {
+                val packed = lost.count { it.packed }
+                Text(
+                    "Saving removes ${lost.size} ${if (lost.size == 1) "item" else "items"} from this trip" +
+                        (if (packed > 0) ", including $packed already packed." else "."),
+                    Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error,
+                )
             }
             if (state.packs.isEmpty()) Text("You have no packs yet. You can still add items to the trip one by one.")
             Spacer(Modifier.height(32.dp))

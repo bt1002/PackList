@@ -73,7 +73,7 @@ class PackLogicTest {
         var s = trip()
         s = PackLogic.togglePacked(s, "t", s.item("Socks").id)
         s = PackLogic.togglePacked(s, "t", s.item("Swimsuit").id)
-        val longer = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-08", listOf("Beach"), emptyList())
+        val longer = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-08", listOf("Beach"), listOf("base", "beach"))
         assertEquals(1, longer.trips.size)
         assertEquals(8, longer.item("Socks").quantity)
         assertFalse(longer.item("Socks").packed)
@@ -83,7 +83,7 @@ class PackLogicTest {
     @Test fun addingPackLaterKeepsExistingItems() {
         var s = trip(listOf("base"))
         s = PackLogic.togglePacked(s, "t", s.item("Charger").id)
-        s = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", emptyList(), listOf("beach"))
+        s = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", emptyList(), listOf("base", "beach"))
         assertEquals(listOf("base", "beach"), s.trips[0].packIds)
         assertTrue(s.item("Charger").packed); assertEquals(1, s.item("Charger").quantity)
         assertEquals(3, s.trips[0].items.size)
@@ -163,6 +163,26 @@ class PackLogicTest {
         val s = PackLogic.addMissing(late, "t")
         assertEquals(s0.trips[0].items, s.trips[0].items.dropLast(1)); assertEquals("Razor", s.trips[0].items.last().name)
         assertEquals(s, PackLogic.addMissing(s, "t"))
+    }
+
+    @Test fun deselectingPackRemovesOnlyItsOwnItems() {
+        var s = PackLogic.putTripItem(trip(), "t", ItemDraft("Book", "Other", 1, false))
+        s = PackLogic.togglePacked(s, "t", s.item("Socks").id)
+        val r = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", listOf("Beach"), listOf("base"))
+        assertEquals(listOf("base"), r.trips[0].packIds)
+        // Swimsuit goes; charger is in Essentials too, and Book was added by hand.
+        assertEquals(s.trips[0].items.filterNot { it.name == "Swimsuit" }, r.trips[0].items)
+        assertEquals(s.packs, r.packs)
+        val again = PackLogic.saveTrip(r, "t", "Maui", "2026-07-01", "2026-07-05", listOf("Beach"), listOf("base", "beach"))
+        assertEquals(2, again.item("Swimsuit").quantity)
+        val none = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", emptyList(), emptyList())
+        assertEquals(listOf("Book"), none.trips[0].items.map { it.name })
+    }
+
+    @Test fun deletingAPackLeavesTripsAlone() {
+        val s = trip().let { it.copy(packs = it.packs.filterNot { p -> p.id == "beach" }) }
+        val r = PackLogic.saveTrip(s, "t", "Maui", "2026-07-01", "2026-07-05", emptyList(), listOf("base"))
+        assertEquals(s.trips[0].items, r.trips[0].items)
     }
 
     @Test fun washerChoices() {

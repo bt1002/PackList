@@ -69,7 +69,17 @@ object PackLogic {
         item.copy(quantity = quantity, packed = item.packed && quantity <= item.quantity)
     }
 
-    /** Creates the trip, or updates it when [tripId] already exists. [packIds] are packs to add. */
+    /** What leaves the list if [removed] comes off the trip: its items, unless a pack in [remaining] has them too. */
+    fun itemsOnlyFrom(items: List<TripItem>, removed: List<Pack>, remaining: List<Pack>): List<TripItem> {
+        val keep = remaining.flatMap { it.items }.map { key(it.name) }.toSet()
+        val drop = removed.flatMap { it.items }.map { key(it.name) }.toSet() - keep
+        return items.filter { key(it.name) in drop }
+    }
+
+    /**
+     * Creates the trip, or updates it when [tripId] already exists. [packIds] is every pack the
+     * trip should use: newly chosen packs add their items and deselected ones take theirs away.
+     */
     fun saveTrip(
         state: AppState, tripId: String, name: String, start: String?, end: String?,
         tags: List<String>, packIds: List<String>, washer: Multiplier? = null,
@@ -77,13 +87,18 @@ object PackLogic {
         val old = state.trips.firstOrNull { it.id == tripId }
         val days = tripDays(start, end)
         val percent = washer?.percent ?: 100
-        val newPacks = state.packs.filter { it.id in packIds && it.id !in old?.packIds.orEmpty() }
-        val kept = old?.items.orEmpty().let { 
+        val oldIds = old?.packIds.orEmpty()
+        val newPacks = state.packs.filter { it.id in packIds && it.id !in oldIds }
+        val removed = state.packs.filter { it.id in oldIds && it.id !in packIds }
+        val dropped = itemsOnlyFrom(old?.items.orEmpty(), removed, state.packs.filter { it.id in packIds })
+            .map { it.id }.toSet()
+        val removedIds = removed.map { it.id }.toSet()
+        val kept = old?.items.orEmpty().filterNot { it.id in dropped }.let { 
             if (old != null && (old.days != days || old.washPercent != percent)) rescale(it, days, percent) else it
          }
         val trip = Trip(
             id = tripId, name = name.trim(), startDate = start, endDate = end, tags = tags,
-            packIds = old?.packIds.orEmpty() + newPacks.map { it.id },
+            packIds = oldIds.filterNot { it in removedIds } + newPacks.map { it.id },
             items = mergePacks(kept, newPacks, days, percent), washer = washer,
         )
         return if (old == null) state.copy(trips = state.trips + trip)

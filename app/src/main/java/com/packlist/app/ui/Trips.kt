@@ -141,7 +141,7 @@ fun TripScreen(
                     IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "Edit trip") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Add another pack") }, onClick = { menu = false; onEdit() })
+                        DropdownMenuItem(text = { Text("Choose packs") }, onClick = { menu = false; onEdit() })
                         DropdownMenuItem(text = { Text("Add missing pack items") }, onClick = {
                             menu = false
                             val had = trip.items.map { it.id }.toSet()
